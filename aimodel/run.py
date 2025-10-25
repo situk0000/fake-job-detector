@@ -37,6 +37,7 @@ HTML_TEMPLATE = '''
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Fake Job Detector</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; padding: 20px; }
@@ -67,9 +68,40 @@ HTML_TEMPLATE = '''
         .prediction-result { font-size: 3em; font-weight: 700; }
         .prediction-result.fake { color: #e74c3c; }
         .prediction-result.real { color: #27ae60; }
-        .confidence-label { font-weight: 600; color: #333; margin: 15px 0 10px; display: flex; justify-content: space-between; }
-        .confidence-bar { background: #e0e0e0; border-radius: 10px; height: 35px; overflow: hidden; }
-        .confidence-fill { height: 100%; background: linear-gradient(90deg, #27ae60 0%, #f39c12 50%, #e74c3c 100%); display: flex; align-items: center; justify-content: flex-end; padding-right: 15px; color: white; font-weight: 700; }
+        
+        /* Chart styles */
+        .chart-block { margin-bottom: 25px; padding-top: 15px; border-top: 1px solid #eee; }
+        .chart-block:first-of-type { border-top: none; padding-top: 0; }
+        .confidence-heading {
+            text-align: center;
+            font-size: 1.3em;
+            color: #555;
+            margin: 20px 0 15px;
+            font-weight: 600;
+        }
+        .chart-container {
+            position: relative;
+            width: 180px;
+            height: 180px;
+            margin: 0 auto 20px;
+        }
+        .chart-percent {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 2.2em;
+            font-weight: 700;
+            color: #333;
+        }
+        .analysis-chart-container {
+            position: relative;
+            width: 100%;
+            height: 300px; /* Adjust height as needed */
+            margin-top: 20px;
+        }
+
+
         .risk-badge { display: inline-block; padding: 10px 20px; border-radius: 25px; font-weight: 700; font-size: 0.9em; }
         .risk-badge.very-high { background: #ffebee; color: #c62828; }
         .risk-badge.high { background: #fff3e0; color: #e65100; }
@@ -78,10 +110,7 @@ HTML_TEMPLATE = '''
         .message { background: #f5f5f5; border-left: 5px solid #667eea; padding: 18px; border-radius: 8px; margin: 20px 0; line-height: 1.7; }
         .analysis { margin-top: 25px; padding: 20px; background: #f9f9f9; border-radius: 10px; }
         .analysis h3 { font-size: 1.1em; margin-bottom: 15px; color: #333; }
-        .analysis-item { display: flex; justify-content: space-between; padding: 12px 0; border-bottom: 1px solid #e0e0e0; }
-        .analysis-item:last-child { border-bottom: none; }
-        .analysis-label { font-weight: 600; color: #666; }
-        .analysis-value { color: #333; font-weight: 700; }
+        /* Removed old analysis-item styles as they are replaced by the chart */
         .loading { display: none; text-align: center; padding: 40px; }
         .spinner { border: 5px solid #f3f3f3; border-top: 5px solid #667eea; border-radius: 50%; width: 50px; height: 50px; animation: spin 1s linear infinite; margin: 0 auto 20px; }
         @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
@@ -154,17 +183,22 @@ HTML_TEMPLATE = '''
                         <div class="prediction-result" id="predictionResult"></div>
                         <div class="risk-badge" id="riskBadge"></div>
                     </div>
-                    <div class="confidence-label">
-                        <span>Confidence Score</span>
-                        <span id="confidencePercent">0%</span>
+
+                    <div class="chart-block">
+                        <h3 class="confidence-heading">Confidence Score</h3>
+                        <div class="chart-container">
+                            <canvas id="confidenceChart"></canvas>
+                            <div class="chart-percent" id="confidencePercent">0%</div>
+                        </div>
                     </div>
-                    <div class="confidence-bar">
-                        <div class="confidence-fill" id="confidenceFill"></div>
-                    </div>
+
                     <div class="message" id="message"></div>
-                    <div class="analysis">
-                        <h3>Analysis Details</h3>
-                        <div id="analysisContent"></div>
+                    
+                    <div class="analysis chart-block">
+                        <h3>Feature Analysis</h3>
+                        <div class="analysis-chart-container">
+                            <canvas id="featureAnalysisChart"></canvas>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -175,6 +209,176 @@ HTML_TEMPLATE = '''
     </div>
 
     <script>
+        let confidenceChart;
+        let featureAnalysisChart; // New chart variable
+
+        // Function to create or update the Confidence Donut chart
+        function createOrUpdateConfidenceChart(percent, isFake) {
+            const ctx = document.getElementById('confidenceChart').getContext('2d');
+            
+            const chartColor = isFake ? '#e74c3c' : '#27ae60'; // FAKE = Red, REAL = Green
+            const remainingColor = '#f0f0f0'; // Light gray for the rest of the circle
+            
+            const data = {
+                datasets: [{
+                    data: [percent, 100 - percent],
+                    backgroundColor: [chartColor, remainingColor],
+                    borderColor: ['#fff', '#fff'],
+                    borderWidth: 2,
+                    cutout: '80%', // Makes it a donut
+                }]
+            };
+
+            const options = {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false },
+                    tooltip: { enabled: false }
+                },
+                animation: {
+                    animateScale: true,
+                    animateRotate: true
+                }
+            };
+
+            if (confidenceChart) {
+                confidenceChart.data.datasets[0].data = [percent, 100 - percent];
+                confidenceChart.data.datasets[0].backgroundColor = [chartColor, remainingColor];
+                confidenceChart.update();
+            } else {
+                confidenceChart = new Chart(ctx, {
+                    type: 'doughnut',
+                    data: data,
+                    options: options
+                });
+            }
+        }
+
+        // NEW: Function to create or update the Feature Analysis Bar Chart
+        function createOrUpdateFeatureAnalysisChart(analysisData) {
+            const ctx = document.getElementById('featureAnalysisChart').getContext('2d');
+            
+            // Prepare data for the bar chart
+            const labels = [];
+            const values = [];
+            const backgroundColors = [];
+
+            // A simple heuristic for visualization:
+            // Longer descriptions/requirements are usually good.
+            // Having logo, questions, salary, location are usually good.
+            // Adjust ranges and colors based on what generally indicates legitimacy or fakery.
+            // These thresholds are illustrative and can be fine-tuned.
+            
+            // Description Length
+            labels.push('Description Length');
+            values.push(analysisData.description_length);
+            backgroundColors.push(analysisData.description_length > 500 ? '#27ae60' : (analysisData.description_length > 100 ? '#f39c12' : '#e74c3c')); // Green for long, orange for medium, red for short
+
+            // Requirements Length
+            labels.push('Requirements Length');
+            values.push(analysisData.requirements_length);
+            backgroundColors.push(analysisData.requirements_length > 200 ? '#27ae60' : (analysisData.requirements_length > 50 ? '#f39c12' : '#e74c3c'));
+
+            // Company Logo
+            labels.push('Company Logo');
+            values.push(analysisData.has_company_logo ? 1 : 0); // 1 for Yes, 0 for No
+            backgroundColors.push(analysisData.has_company_logo ? '#27ae60' : '#e74c3c');
+
+            // Has Questions
+            labels.push('Has Questions');
+            values.push(analysisData.has_questions ? 1 : 0);
+            backgroundColors.push(analysisData.has_questions ? '#27ae60' : '#f39c12'); // Questions might be neutral or good
+
+            // Salary Provided
+            labels.push('Salary Provided');
+            values.push(analysisData.salary_provided ? 1 : 0);
+            backgroundColors.push(analysisData.salary_provided ? '#27ae60' : '#e74c3c');
+
+            // Location Provided
+            labels.push('Location Provided');
+            values.push(analysisData.location_provided ? 1 : 0);
+            backgroundColors.push(analysisData.location_provided ? '#27ae60' : '#e74c3c');
+
+
+            const data = {
+                labels: labels,
+                datasets: [{
+                    label: 'Feature Value/Indicator',
+                    data: values,
+                    backgroundColor: backgroundColors,
+                    borderColor: backgroundColors.map(color => color.replace('rgb', 'rgba').replace(')', ', 0.8)')), // Slightly darker border
+                    borderWidth: 1
+                }]
+            };
+
+            const options = {
+                responsive: true,
+                maintainAspectRatio: false,
+                indexAxis: 'y', // Makes it a horizontal bar chart
+                scales: {
+                    x: {
+                        beginAtZero: true,
+                        // For numerical features (lengths), we want a numeric scale.
+                        // For boolean (0/1) features, we might want to hide ticks or customize.
+                        // Chart.js handles this pretty well, but we can fine-tune if needed.
+                        grid: {
+                            display: false // Hide vertical grid lines
+                        },
+                        ticks: {
+                            callback: function(value, index, ticks) {
+                                // Customizing tick labels for boolean values
+                                if (labels[index] === 'Company Logo' || labels[index] === 'Has Questions' || labels[index] === 'Salary Provided' || labels[index] === 'Location Provided') {
+                                    return value === 1 ? 'Yes' : 'No';
+                                }
+                                return value; // For numerical lengths
+                            }
+                        }
+                    },
+                    y: {
+                        grid: {
+                            display: false // Hide horizontal grid lines
+                        }
+                    }
+                },
+                plugins: {
+                    legend: {
+                        display: false // Hide the legend for single dataset
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: function(context) {
+                                const label = context.dataset.label || '';
+                                const featureName = context.label;
+                                const value = context.parsed.x;
+                                if (featureName === 'Company Logo' || featureName === 'Has Questions' || featureName === 'Salary Provided' || featureName === 'Location Provided') {
+                                    return featureName + ': ' + (value === 1 ? 'Yes' : 'No');
+                                } else if (featureName.includes('Length')) {
+                                     return featureName + ': ' + value + ' chars';
+                                }
+                                return label + ': ' + value;
+                            }
+                        }
+                    }
+                }
+            };
+
+            if (featureAnalysisChart) {
+                featureAnalysisChart.data.labels = labels;
+                featureAnalysisChart.data.datasets[0].data = values;
+                featureAnalysisChart.data.datasets[0].backgroundColor = backgroundColors;
+                featureAnalysisChart.data.datasets[0].borderColor = backgroundColors.map(color => color.replace('rgb', 'rgba').replace(')', ', 0.8)'));
+                featureAnalysisChart.update();
+            } else {
+                featureAnalysisChart = new Chart(ctx, {
+                    type: 'bar',
+                    data: data,
+                    options: options
+                });
+            }
+        }
+
+
         document.getElementById('predictionForm').addEventListener('submit', async (e) => {
             e.preventDefault();
             const errorDiv = document.getElementById('error');
@@ -221,22 +425,16 @@ HTML_TEMPLATE = '''
                 document.getElementById('predictionResult').className = 'prediction-result ' + (isFake ? 'fake' : 'real');
                 document.getElementById('riskBadge').textContent = result.risk_level;
                 document.getElementById('riskBadge').className = 'risk-badge ' + result.risk_level.toLowerCase().replace(/ /g, '-');
-
-                const fill = document.getElementById('confidenceFill');
-                fill.style.width = confidence + '%';
-                fill.textContent = confidence.toFixed(1) + '%';
-                document.getElementById('confidencePercent').textContent = confidence.toFixed(1) + '%';
                 document.getElementById('message').textContent = result.message;
 
-                const a = result.analysis;
-                document.getElementById('analysisContent').innerHTML = `
-                    <div class="analysis-item"><span class="analysis-label">Description</span><span class="analysis-value">${a.description_length} chars</span></div>
-                    <div class="analysis-item"><span class="analysis-label">Requirements</span><span class="analysis-value">${a.requirements_length} chars</span></div>
-                    <div class="analysis-item"><span class="analysis-label">Company Logo</span><span class="analysis-value">${a.has_company_logo ? 'Yes' : 'No'}</span></div>
-                    <div class="analysis-item"><span class="analysis-label">Questions</span><span class="analysis-value">${a.has_questions ? 'Yes' : 'No'}</span></div>
-                    <div class="analysis-item"><span class="analysis-label">Salary</span><span class="analysis-value">${a.salary_provided ? 'Yes' : 'No'}</span></div>
-                    <div class="analysis-item"><span class="analysis-label">Location</span><span class="analysis-value">${a.location_provided ? 'Yes' : 'No'}</span></div>
-                `;
+                const percentText = document.getElementById('confidencePercent');
+                percentText.textContent = confidence.toFixed(1) + '%';
+                percentText.style.color = isFake ? '#e74c3c' : '#27ae60';
+                
+                createOrUpdateConfidenceChart(confidence, isFake); // Update Confidence Donut
+
+                // NEW: Update Feature Analysis Bar Chart
+                createOrUpdateFeatureAnalysisChart(result.analysis);
 
                 document.getElementById('resultSection').classList.add('active');
             } catch (error) {
